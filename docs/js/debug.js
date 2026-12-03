@@ -274,6 +274,7 @@ export function initDebug(robot) {
       return Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : fallback;
     };
     const c = robot.config.cal[calId];
+    delete c.typeUnknown;                           // chosen here: this browser knows the type now
     if ($('cal-type').value === 'spin') {
       Object.assign(c, { type: 'spin', stop: num('cal-stop', 1000, 2000, c.stop), span: num('cal-span', 50, 1000, c.span), invert: $('cal-invert').checked });
     } else {

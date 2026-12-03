@@ -155,7 +155,9 @@ function loadConfig() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORE_KEY));
     if (raw && Array.isArray(raw.assign) && raw.assign.length === SERVO_COUNT && Array.isArray(raw.cal) && raw.cal.length === SERVO_COUNT) {
-      raw.cal = raw.cal.map((c, i) => ({ ...defaultCal(raw.assign[i] in JOINTS ? raw.assign[i] : JOINT_KEYS[i]), ...c }));   // settings saved before a field existed
+      // Settings saved before a field existed get the default. A channel saved before servo
+      // types existed does not know its type: that is taken from the robot at the next connect.
+      raw.cal = raw.cal.map((c, i) => ({ ...defaultCal(raw.assign[i] in JOINTS ? raw.assign[i] : JOINT_KEYS[i]), ...c, typeUnknown: !('type' in c) || c.typeUnknown === true }));
       return raw;
     }
   } catch (e) { /* no storage or bad data: use defaults */ }
@@ -223,6 +225,7 @@ export class Robot {
     await this.refreshStatus();
     await this.refreshSys();
     if (this.config.custom) {
+      await this.adoptServoTypes();
       for (let id = 0; id < SERVO_COUNT; id++) await this.applyCalibration(id, { save: false });
     } else {
       await this.adoptServoConfig();
@@ -331,6 +334,24 @@ export class Robot {
       if (c.type === 'angle') mine.home = Math.max(mine.lo, Math.min(mine.hi, mine.home));
     });
     this._emit('config');
+  }
+
+  /**
+   * This browser's settings are older than servo types: the robot knows which
+   * channels are continuous servos, so its answer wins for the type (and only for that).
+   */
+  async adoptServoTypes() {
+    if (!this.config.cal.some((c) => c.typeUnknown)) return;
+    const r = await this.cmd('servo');
+    if (!r.lines.some((l) => /spin,|angle \d+ deg/.test(l))) return;       // firmware without types: ask again next time
+    parseServoConfig(r.lines).forEach((c, id) => {
+      const mine = this.config.cal[id];
+      if (!c || !mine.typeUnknown) return;
+      if (c.type === 'spin') Object.assign(mine, { type: 'spin', stop: c.stop, span: c.span });
+      else Object.assign(mine, { type: 'angle', range: c.range });
+      delete mine.typeUnknown;
+    });
+    this.saveConfig();
   }
 
   /** Angle that the channel was last told to hold, from the robot's own pulse width. */

@@ -272,6 +272,21 @@ await test('servo types: a continuous servo is never sent an angle, only timed t
   assert.equal(fresh.config.cal[2].range, 270);
   assert.equal(fresh.config.cal[0].type, 'angle');
   await fresh.disconnect();
+
+  // a browser with settings from before servo types must not turn the robot's spin servo back into an angle servo
+  const old = new Robot();
+  old.config.custom = true;
+  old.config.cal.forEach((c) => { c.typeUnknown = true; });
+  old.config.cal[4].trim = 278;
+  const t2 = new sim();
+  t2.s.cal[5].type = 'spin';
+  await old.link.attach(t2);
+  await old._afterConnect();
+  assert.equal(old.config.cal[5].type, 'spin');
+  assert.equal(t2.s.cal[5].type, 'spin');
+  assert.equal(t2.s.cal[4].trim, 278);                               // its own calibration is still pushed
+  assert.ok(old.config.cal.every((c) => !c.typeUnknown));
+  await old.disconnect();
 });
 
 await test('data from the robot: block format, sound and picture helpers', async () => {
