@@ -1,8 +1,8 @@
 {
   "name": "kero-firmware",
   "chip": "ESP32-S3",
-  "version": "24971d8",
-  "built": "2026-11-28",
+  "version": "9cd81db",
+  "built": "2026-12-04",
   "parts": [
     {
       "file": "bootloader.bin",
@@ -19,8 +19,8 @@
     {
       "file": "firmware.bin",
       "offset": 65536,
-      "size": 462928,
-      "sha256": "b6e810a28905448c51c504047231f30313a8ce97b0a0bb763ea444830bc8321c"
+      "size": 470560,
+      "sha256": "529c5958df73df09e395ef6ede5a9721c46316f5569c9e53901191a97178075c"
     }
   ]
 }
