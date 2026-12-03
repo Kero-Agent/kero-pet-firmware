@@ -40,7 +40,9 @@ export function initShowcase(robot) {
       row.input.min = c.lo; row.input.max = c.hi;
       const d = robot.jointDeg(key);
       if (document.activeElement !== row.input) row.input.value = d;
-      row.value.textContent = state.servoDeg[id] === null ? '已释放' : d + '°';
+      const spin = id >= 0 && robot.isSpin(id);
+      row.input.disabled = spin;        // a continuous servo has no angle: it is jogged on the debug page
+      row.value.textContent = spin ? '连续旋转，在调试页点动' : state.servoDeg[id] === null ? '已释放' : d + '°';
     }
   }
 

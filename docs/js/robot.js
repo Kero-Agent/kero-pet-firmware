@@ -111,12 +111,42 @@ export function parseServoState(lines) {
   return pulses;
 }
 
+/**
+ * Lines of "servo" without arguments: each channel's settings as the robot has them
+ * (it keeps them in flash). Channels of older firmware, which prints no type, are angle servos.
+ */
+export function parseServoConfig(lines) {
+  const out = new Array(SERVO_COUNT).fill(null);
+  for (const l of lines) {
+    const head = /servo (\d):/.exec(l);
+    if (!head || +head[1] >= SERVO_COUNT) continue;
+    const invert = /inverted/.test(l);
+    const spin = /spin, stop (\d+) us, (\d+) us at full speed/.exec(l);
+    if (spin) { out[+head[1]] = { type: 'spin', stop: +spin[1], span: +spin[2], invert }; continue; }
+    const cal = /cal (\d+)\.\.(\d+) us trim (-?\d+), limit (-?\d+)\.\.(-?\d+) deg/.exec(l);
+    if (!cal) continue;
+    const range = /angle (\d+) deg/.exec(l);
+    out[+head[1]] = { type: 'angle', range: range ? +range[1] : 180, min: +cal[1], max: +cal[2], trim: +cal[3], lo: +cal[4], hi: +cal[5], invert };
+  }
+  return out;
+}
+
 // ---------- configuration kept in the browser ----------
+
+/**
+ * One channel's settings. type 'angle': the servo goes to an angle; `range` is its
+ * travel in degrees between the pulse widths `min` and `max`. type 'spin': a
+ * continuous-rotation servo, which only has a speed; it stands still at `stop`
+ * and runs at full speed `span` microseconds away from it.
+ */
+function defaultCal(key) {
+  return { type: 'angle', range: 180, min: 500, max: 2500, trim: 0, lo: JOINTS[key].lo, hi: JOINTS[key].hi, home: JOINTS[key].home, invert: false, stop: 1500, span: 400 };
+}
 
 function defaultConfig() {
   return {
     assign: [...JOINT_KEYS],            // servo channel -> joint key
-    cal: JOINT_KEYS.map((k) => ({ min: 500, max: 2500, trim: 0, lo: JOINTS[k].lo, hi: JOINTS[k].hi, home: JOINTS[k].home, invert: false })),
+    cal: JOINT_KEYS.map(defaultCal),
     custom: false,                      // true once the user changed something: then it is pushed to the robot on connect
   };
 }
@@ -125,6 +155,7 @@ function loadConfig() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORE_KEY));
     if (raw && Array.isArray(raw.assign) && raw.assign.length === SERVO_COUNT && Array.isArray(raw.cal) && raw.cal.length === SERVO_COUNT) {
+      raw.cal = raw.cal.map((c, i) => ({ ...defaultCal(raw.assign[i] in JOINTS ? raw.assign[i] : JOINT_KEYS[i]), ...c }));   // settings saved before a field existed
       return raw;
     }
   } catch (e) { /* no storage or bad data: use defaults */ }
@@ -193,6 +224,8 @@ export class Robot {
     await this.refreshSys();
     if (this.config.custom) {
       for (let id = 0; id < SERVO_COUNT; id++) await this.applyCalibration(id, { save: false });
+    } else {
+      await this.adoptServoConfig();
     }
     await this.syncServos();
     await this.readBattery();
@@ -280,26 +313,46 @@ export class Robot {
   jointOfServo(id) { return this.config.assign[id]; }
   servoOfJoint(key) { return this.config.assign.indexOf(key); }
 
+  /** A continuous-rotation servo: it has a speed, not an angle. */
+  isSpin(id) { return this.config.cal[id].type === 'spin'; }
+
+  /**
+   * Nothing was set up in this browser yet: take the settings the robot keeps in
+   * its flash, so a servo that was declared continuous there is never sent an angle.
+   */
+  async adoptServoConfig() {
+    const r = await this.cmd('servo');
+    parseServoConfig(r.lines).forEach((c, id) => {
+      if (!c) return;
+      const mine = this.config.cal[id];
+      // Limits that span the whole travel are the robot's defaults: this page's own, per joint, are better.
+      const untouched = c.type === 'angle' && c.lo === 0 && c.hi === c.range && c.range === mine.range;
+      Object.assign(mine, untouched ? { ...c, lo: mine.lo, hi: mine.hi } : c);
+      if (c.type === 'angle') mine.home = Math.max(mine.lo, Math.min(mine.hi, mine.home));
+    });
+    this._emit('config');
+  }
+
   /** Angle that the channel was last told to hold, from the robot's own pulse width. */
   async syncServos() {
     const r = await this.cmd('servo');
     if (!r.lines.length) return;
     const pulses = parseServoState(r.lines);
-    pulses.forEach((us, id) => { this.state.servoDeg[id] = us ? this.pulseToDeg(id, us) : null; });
+    pulses.forEach((us, id) => { this.state.servoDeg[id] = us && !this.isSpin(id) ? this.pulseToDeg(id, us) : null; });
     this._emit('servo');
   }
 
   pulseToDeg(id, us) {
     const c = this.config.cal[id];
-    let deg = ((us - c.trim - c.min) / (c.max - c.min)) * 180;
-    if (c.invert) deg = 180 - deg;
-    return Math.round(Math.max(0, Math.min(180, deg)));
+    let deg = ((us - c.trim - c.min) / (c.max - c.min)) * c.range;
+    if (c.invert) deg = c.range - deg;
+    return Math.round(Math.max(0, Math.min(c.range, deg)));
   }
 
   degToPulse(id, deg) {
     const c = this.config.cal[id];
-    const d = c.invert ? 180 - deg : deg;
-    return Math.round(c.min + (c.max - c.min) * d / 180 + c.trim);
+    const d = c.invert ? c.range - deg : deg;
+    return Math.round(c.min + (c.max - c.min) * d / c.range + c.trim);
   }
 
   clampDeg(id, deg) {
@@ -308,6 +361,7 @@ export class Robot {
   }
 
   setServo(id, deg) {
+    if (this.isSpin(id)) return Promise.resolve();      // no angle to go to: poses and "home" leave it alone
     const d = this.clampDeg(id, deg);
     if (this.state.servoDeg[id] === d) return Promise.resolve();
     this.state.servoDeg[id] = d;
@@ -327,6 +381,20 @@ export class Robot {
     return d === null || d === undefined ? this.config.cal[Math.max(id, 0)].home : d;
   }
 
+  /**
+   * Turn a continuous-rotation servo, speed -100..100. The robot stops it by itself
+   * after `ms`, so keep calling while a button is held; stopSpin() ends it at once.
+   */
+  spinServo(id, percent, ms = 400) {
+    if (!this.isSpin(id)) return Promise.resolve();
+    const v = Math.round(Math.max(-100, Math.min(100, percent)));
+    return this.cmd('servo spin ' + id + ' ' + v + ' ' + ms, { key: 'spin' + id, quiet: true });
+  }
+
+  stopSpin(id) {
+    return this.cmd('servo spin ' + id + ' 0', { key: 'spin' + id, urgent: true });
+  }
+
   async releaseServo(id) {
     this.state.servoDeg[id] = null;
     this._emit('servo');
@@ -344,6 +412,7 @@ export class Robot {
   }
 
   async sweepServo(id) {
+    if (this.isSpin(id)) return;
     const c = this.config.cal[id];
     await this.cmd('servo sweep ' + id + ' ' + c.lo + ' ' + c.hi, { timeout: 15000 });
     this.state.servoDeg[id] = c.lo;
@@ -356,22 +425,29 @@ export class Robot {
    * their distance from the new middle. Returns the pulse width that is now 90 degrees.
    */
   async centerServo(id) {
+    if (this.isSpin(id)) throw new Error('连续旋转舵机没有角度，不能设中位。');
     const r = await this.cmd('servo');
     const us = parseServoState(r.lines)[id];
     if (!us) throw new Error('这个舵机现在是释放状态。先拖滑块把它转到想要的位置，再设为中位。');
     const c = this.config.cal[id];
     c.trim = Math.round(us - (c.min + c.max) / 2);
-    c.home = Math.max(c.lo, Math.min(c.hi, 90));
+    c.home = Math.max(c.lo, Math.min(c.hi, Math.round(c.range / 2)));
     await this.applyCalibration(id);
     await this.syncServos();
     return us;
   }
 
-  /** Send one channel's calibration to the robot (it is not stored there across a reboot). */
+  /** Send one channel's settings to the robot, which keeps them in its flash. */
   async applyCalibration(id, { save = true } = {}) {
     const c = this.config.cal[id];
-    await this.cmd('servo cal ' + id + ' ' + c.min + ' ' + c.max + ' ' + c.trim);
-    await this.cmd('servo limit ' + id + ' ' + c.lo + ' ' + c.hi);
+    if (c.type === 'spin') {
+      await this.cmd('servo type ' + id + ' spin ' + c.stop + ' ' + c.span);
+      this.state.servoDeg[id] = null;
+    } else {
+      await this.cmd('servo type ' + id + ' angle ' + c.range);
+      await this.cmd('servo cal ' + id + ' ' + c.min + ' ' + c.max + ' ' + c.trim);
+      await this.cmd('servo limit ' + id + ' ' + c.lo + ' ' + c.hi);
+    }
     await this.cmd('servo invert ' + id + ' ' + (c.invert ? 1 : 0));
     if (save) this.saveConfig();
   }

@@ -30,7 +30,7 @@ export class SimTransport {
     this.t0 = Date.now();
     this.s = {
       pulse: [0, 0, 0, 0, 0, 0],
-      cal: Array.from({ length: 6 }, () => ({ min: 500, max: 2500, trim: 0, lo: 0, hi: 180, invert: false })),
+      cal: Array.from({ length: 6 }, () => ({ type: 'angle', range: 180, min: 500, max: 2500, trim: 0, lo: 0, hi: 180, invert: false, stop: 1500, span: 400 })),
       motor: { a: 0, b: 0 },
       wdt: 0,
       volume: 30,
@@ -163,17 +163,25 @@ export class SimTransport {
 
       case 'servo': {
         if (a.length === 1) {
-          return s.pulse.map((p, i) => '  servo ' + i + ': ' + (p ? p + ' us' : 'released'));
+          return s.pulse.map((p, i) => {
+            const c = s.cal[i], inv = c.invert ? ', inverted' : '';
+            return '  servo ' + i + ': ' + (p ? String(p).padStart(4) + ' us' : 'released') + '   ' + (c.type === 'spin'
+              ? 'spin, stop ' + c.stop + ' us, ' + c.span + ' us at full speed' + inv
+              : 'angle ' + c.range + ' deg, cal ' + c.min + '..' + c.max + ' us trim ' + c.trim + ', limit ' + c.lo + '..' + c.hi + ' deg' + inv);
+          });
         }
+        const otherType = () => fail('failed: this servo is the other type ("servo" shows the types, "servo type" changes one)');
         const setPulse = (id, us) => {
           s.pulse[id] = Math.max(400, Math.min(2600, Math.round(us)));
           s.lastServoMove = Date.now();
         };
         const setAngle = (id, deg) => {
           const c = s.cal[id];
+          if (c.type === 'spin') return false;
           let d = Math.max(c.lo, Math.min(c.hi, deg));
-          if (c.invert) d = 180 - d;
-          setPulse(id, c.min + (c.max - c.min) * d / 180 + c.trim);
+          if (c.invert) d = c.range - d;
+          setPulse(id, c.min + (c.max - c.min) * d / c.range + c.trim);
+          return true;
         };
         const idOk = (v) => Number.isInteger(+v) && +v >= 0 && +v < 6;
         if (a[1] === 'off') {
@@ -181,16 +189,41 @@ export class SimTransport {
           return ['ok'];
         }
         if (a[1] === 'us' && idOk(a[2])) { setPulse(+a[2], +a[3]); return ['ok']; }
+        if (a[1] === 'type' && idOk(a[2]) && (a[3] === 'angle' || a[3] === 'spin')) {
+          const c = s.cal[+a[2]];
+          if (c.type !== a[3]) s.pulse[+a[2]] = 0;
+          c.type = a[3];
+          if (a[3] === 'spin') {
+            if (a[4] !== undefined) c.stop = +a[4];
+            if (a[5] !== undefined) c.span = +a[5];
+          } else if (a[4] !== undefined) {
+            Object.assign(c, { range: +a[4], lo: 0, hi: +a[4] });
+          }
+          return ['ok'];
+        }
+        if (a[1] === 'spin' && idOk(a[2]) && a[3] !== undefined) {
+          const id = +a[2], c = s.cal[id];
+          if (c.type !== 'spin') return otherType();
+          clearTimeout(this._spinTimer && this._spinTimer[id]);
+          const v = Math.max(-100, Math.min(100, Math.round(+a[3]))) * (c.invert ? -1 : 1);
+          if (v === 0) { s.pulse[id] = 0; return ['ok']; }
+          setPulse(id, c.stop + c.span * v / 100);
+          this._spinTimer = this._spinTimer || {};
+          this._spinTimer[id] = setTimeout(() => { s.pulse[id] = 0; }, Math.min(+a[4] || 300, 5000));   // it stops by itself
+          return ['ok'];
+        }
         if (a[1] === 'sweep' && idOk(a[2])) {
           const from = a[3] !== undefined ? +a[3] : 30, to = a[4] !== undefined ? +a[4] : 150;
+          if (s.cal[+a[2]].type === 'spin') return otherType();
           for (const target of [to, from]) { setAngle(+a[2], target); await sleep(1100); }
           return ['ok'];
         }
         if (a[1] === 'center' && idOk(a[2])) {
           const id = +a[2], c = s.cal[id];
+          if (c.type === 'spin') return otherType();
           if (!s.pulse[id]) return fail('servo ' + id + ' is released: move it to the wanted position first');
           c.trim = s.pulse[id] - (c.min + c.max) / 2;
-          return ['servo ' + id + ': ' + s.pulse[id] + ' us is now the middle, trim ' + c.trim + ' us (kept until the next reset)'];
+          return ['servo ' + id + ': ' + s.pulse[id] + ' us is now the middle, trim ' + c.trim + ' us'];
         }
         if (a[1] === 'cal' && idOk(a[2])) {
           Object.assign(s.cal[+a[2]], { min: +a[3], max: +a[4], trim: a[5] !== undefined ? +a[5] : s.cal[+a[2]].trim });
@@ -199,7 +232,7 @@ export class SimTransport {
         if (a[1] === 'limit' && idOk(a[2])) { Object.assign(s.cal[+a[2]], { lo: +a[3], hi: +a[4] }); return ['ok']; }
         if (a[1] === 'invert' && idOk(a[2])) { s.cal[+a[2]].invert = a[3] !== '0'; return ['ok']; }
         if (a[1] === 'all') { for (let i = 0; i < 6; i++) setAngle(i, +a[2]); return ['ok']; }
-        if (idOk(a[1]) && a[2] !== undefined) { setAngle(+a[1], +a[2]); return ['ok']; }
+        if (idOk(a[1]) && a[2] !== undefined) return setAngle(+a[1], +a[2]) ? ['ok'] : otherType();
         return fail('usage: servo <id|all> <deg> ...');
       }
 

@@ -73,7 +73,7 @@
         <div class="card-head">
           <div>
             <h2>舵机</h2>
-            <p class="hint">6 路，PCA9685 通道 0–5，50 Hz。每个通道接的是哪个关节可以在这里改。把舵机转到想要的位置后点"设为中位"，这个位置就成为 90°。</p>
+            <p class="hint">6 路，PCA9685 通道 0–5，50 Hz。每路舵机可以不一样：在"校准"里选类型（角度舵机或连续旋转舵机）和行程，设置存在机器人里。角度舵机转到想要的位置后点"设为中位"；连续旋转舵机没有角度，按住箭头点动。</p>
           </div>
           <div class="row">
             <button type="button" class="btn" id="servo-home">全部回中</button>
@@ -424,15 +424,33 @@
 <dialog id="cal-dialog" class="dialog">
   <form method="dialog" id="cal-form">
     <h2 id="cal-title">校准</h2>
-    <p class="hint">脉宽决定 0° 和 180° 实际转到哪里；限位防止舵机顶到结构。改完点"应用"，会写进机器人并记在这台电脑的浏览器里。</p>
-    <div class="grid g2 tight">
-      <div class="field"><label for="cal-min">0° 脉宽 µs</label><input id="cal-min" type="number" min="400" max="2600"></div>
-      <div class="field"><label for="cal-max">180° 脉宽 µs</label><input id="cal-max" type="number" min="400" max="2600"></div>
-      <div class="field"><label for="cal-trim">微调 µs</label><input id="cal-trim" type="number" min="-1100" max="1100"></div>
-      <div class="field"><label for="cal-home">回中角度 °</label><input id="cal-home" type="number" min="0" max="180"></div>
-      <div class="field"><label for="cal-lo">限位下限 °</label><input id="cal-lo" type="number" min="0" max="180"></div>
-      <div class="field"><label for="cal-hi">限位上限 °</label><input id="cal-hi" type="number" min="0" max="180"></div>
+    <div class="field">
+      <label for="cal-type">舵机类型</label>
+      <select id="cal-type">
+        <option value="angle">角度舵机：转到指定角度后停住</option>
+        <option value="spin">连续旋转舵机：可以一直转，只能控制转速</option>
+      </select>
     </div>
+    <div id="cal-angle">
+      <p class="hint">行程是舵机从最小脉宽转到最大脉宽实际转过的角度（常见 180° 或 270°）。限位防止舵机顶到结构。</p>
+      <div class="grid g2 tight">
+        <div class="field"><label for="cal-range">行程 °</label><input id="cal-range" type="number" min="30" max="360"></div>
+        <div class="field"><label for="cal-trim">微调 µs</label><input id="cal-trim" type="number" min="-1100" max="1100"></div>
+        <div class="field"><label for="cal-min">0° 脉宽 µs</label><input id="cal-min" type="number" min="400" max="2600"></div>
+        <div class="field"><label for="cal-max">最大角度脉宽 µs</label><input id="cal-max" type="number" min="400" max="2600"></div>
+        <div class="field"><label for="cal-lo">限位下限 °</label><input id="cal-lo" type="number" min="0" max="360"></div>
+        <div class="field"><label for="cal-hi">限位上限 °</label><input id="cal-hi" type="number" min="0" max="360"></div>
+        <div class="field"><label for="cal-home">回中角度 °</label><input id="cal-home" type="number" min="0" max="360"></div>
+      </div>
+    </div>
+    <div id="cal-spin" hidden>
+      <p class="hint">这种舵机读不到位置，只能"转一会儿再停"。它在停止脉宽处不动；如果松手后还在慢慢转，把停止脉宽改大或改小几十微秒。每次转动最多持续几秒，断开连接也会自己停。</p>
+      <div class="grid g2 tight">
+        <div class="field"><label for="cal-stop">停止脉宽 µs</label><input id="cal-stop" type="number" min="1000" max="2000"></div>
+        <div class="field"><label for="cal-span">全速时偏离 µs</label><input id="cal-span" type="number" min="50" max="1000"></div>
+      </div>
+    </div>
+    <p class="hint">点"应用"后写进机器人（断电也保留），并记在这台电脑的浏览器里。</p>
     <label class="check"><input id="cal-invert" type="checkbox"> 方向反过来</label>
     <div class="row end top-gap">
       <button type="button" class="btn" id="cal-cancel">取消</button>

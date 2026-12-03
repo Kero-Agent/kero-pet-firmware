@@ -68,7 +68,7 @@ pio run -t menuconfig   配置菜单 → Kero robot
 | `i2c scan` | 扫描主 I2C 总线；`i2c r/w` 读写寄存器 |
 | `bat [次数] [间隔ms]` | 电池电压 |
 | `pca` | PCA9685 各通道状态；`pca us <通道> <微秒>` 等直接操作 |
-| `servo <编号\|all> <角度>` | 舵机转到角度；`servo us` 直接给脉宽；`servo off` 释放；`servo sweep <编号>` 来回扫一次；`servo center <编号>` 把现在的位置设为中位（90°） |
+| `servo <编号\|all> <角度>` | 舵机转到角度；`servo us` 直接给脉宽；`servo off` 释放；`servo sweep <编号>` 来回扫一次；`servo center <编号>` 把现在的位置设为中位；`servo type <编号> angle [行程]` / `servo type <编号> spin` 设置这一路是角度舵机还是连续旋转舵机；`servo spin <编号> <-100..100> [ms]` 让连续旋转舵机转一会儿（到时间自己停）。设置存在 flash 里 |
 | `motor <a\|b\|both> <-100..100> [ms]` | 电机速度，可带运行时间；`motor stop` / `motor brake` |
 | `imu [次数] [间隔ms]` | 加速度、角速度、温度；`imu cal` 陀螺零偏 |
 | `spk tone <Hz> [ms]` | 喇叭发声；`spk scale` 音阶；`spk song star` 小星星、`spk song jingle` 铃儿响叮当，`spk stop` 停止；`spk vol <0..100>` |

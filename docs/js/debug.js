@@ -135,7 +135,10 @@ export function initDebug(robot) {
     row.innerHTML =
       '<select aria-label="通道 ' + id + ' 接的关节">' + JOINT_KEYS.map((k) => '<option value="' + k + '">' + JOINTS[k].name + '</option>').join('') + '</select>'
       + '<span class="mono muted">CH' + id + '</span>'
-      + '<input type="range" min="0" max="180" step="1" aria-label="通道 ' + id + ' 角度">'
+      + '<div><input type="range" min="0" max="180" step="1" aria-label="通道 ' + id + ' 角度">'
+      + '<div class="jog" hidden><button type="button" class="btn small" data-jog="-1">◀ 按住反转</button>'
+      + '<select aria-label="通道 ' + id + ' 转速"><option value="15">慢 15%</option><option value="30" selected>中 30%</option><option value="60">快 60%</option><option value="100">全速</option></select>'
+      + '<button type="button" class="btn small" data-jog="1">按住正转 ▶</button></div></div>'
       + '<span class="mono right" data-r="deg"></span>'
       + '<span class="mono right muted small" data-r="us"></span>'
       + '<span class="mono muted small" data-r="limit"></span>'
@@ -147,10 +150,36 @@ export function initDebug(robot) {
     table.appendChild(row);
     const r = {
       select: row.querySelector('select'), slider: row.querySelector('input'),
+      jog: row.querySelector('.jog'), speed: row.querySelector('.jog select'),
+      sweep: row.querySelector('[data-a="sweep"]'), center: row.querySelector('[data-a="center"]'),
       deg: row.querySelector('[data-r="deg"]'), us: row.querySelector('[data-r="us"]'), limit: row.querySelector('[data-r="limit"]'),
     };
     rows.push(r);
     r.slider.addEventListener('input', () => robot.setServo(id, Number(r.slider.value)));
+    // Continuous servo: it turns while a button is held. The robot stops it by itself
+    // 400 ms after the last command, so a lost connection cannot leave it running.
+    for (const btn of r.jog.querySelectorAll('[data-jog]')) {
+      let timer = null;
+      const go = () => robot.spinServo(id, Number(btn.dataset.jog) * Number(r.speed.value), 400);
+      const stop = () => {
+        if (timer === null) return;
+        clearInterval(timer);
+        timer = null;
+        btn.classList.remove('on');
+        r.us.textContent = '停';
+        robot.stopSpin(id);
+      };
+      btn.addEventListener('pointerdown', (ev) => {
+        if (timer !== null || !robot.connected) return;
+        btn.setPointerCapture(ev.pointerId);
+        btn.classList.add('on');
+        r.us.textContent = '转动中';
+        go();
+        timer = setInterval(go, 200);
+      });
+      for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) btn.addEventListener(name, stop);
+      window.addEventListener('blur', stop);
+    }
     r.select.addEventListener('change', () => {
       // Swap, so every joint stays assigned to exactly one channel.
       const other = robot.config.assign.indexOf(r.select.value);
@@ -173,11 +202,11 @@ export function initDebug(robot) {
   async function centerServo(id) {
     const name = 'CH' + id + '（' + JOINTS[robot.config.assign[id]].name + '）';
     if (!robot.connected) { servoSay('先连接机器人。', true); return; }
-    if (!window.confirm('把 ' + name + ' 现在的位置设为中间位置？\n\n之后这个位置就是 90°，"全部回中"也回到这里。舵机不会动。')) return;
+    if (!window.confirm('把 ' + name + ' 现在的位置设为中间位置？\n\n之后这个位置就是行程的正中间（180° 舵机就是 90°），"全部回中"也回到这里。舵机不会动。')) return;
     try {
       const before = robot.config.cal[id].trim;
       const us = await robot.centerServo(id);
-      servoSay(name + '：' + us + ' µs 现在是 90°（微调从 ' + before + ' 改成 ' + robot.config.cal[id].trim + ' µs）。'
+      servoSay(name + '：' + us + ' µs 现在是中间位置（微调从 ' + before + ' 改成 ' + robot.config.cal[id].trim + ' µs）。'
         + '已记在这台电脑的浏览器里，下次连接会自动写回机器人。想改回去：点"校准"，把微调填回 ' + before + '。');
     } catch (e) {
       servoSay(e.message, true);
@@ -189,6 +218,16 @@ export function initDebug(robot) {
       const c = robot.config.cal[id];
       const d = state.servoDeg[id];
       r.select.value = robot.config.assign[id];
+      const spin = c.type === 'spin';
+      r.slider.hidden = spin; r.jog.hidden = !spin;
+      r.sweep.disabled = spin; r.center.disabled = spin;
+      if (spin) {
+        r.deg.textContent = '连续';
+        r.deg.classList.remove('released');
+        if (!r.jog.querySelector('.on')) r.us.textContent = '停';
+        r.limit.textContent = '无角度';
+        return;
+      }
       r.slider.min = c.lo; r.slider.max = c.hi;
       if (document.activeElement !== r.slider) r.slider.value = d === null ? c.home : d;
       r.deg.textContent = d === null ? '—' : d + '°';
@@ -210,9 +249,23 @@ export function initDebug(robot) {
     $('cal-title').textContent = '校准 CH' + id + ' · ' + JOINTS[robot.config.assign[id]].name;
     $('cal-min').value = c.min; $('cal-max').value = c.max; $('cal-trim').value = c.trim;
     $('cal-home').value = c.home; $('cal-lo').value = c.lo; $('cal-hi').value = c.hi;
+    $('cal-range').value = c.range; $('cal-stop').value = c.stop; $('cal-span').value = c.span;
+    $('cal-type').value = c.type;
     $('cal-invert').checked = c.invert;
+    calTypeChanged();
     dialog.showModal();
   }
+  function calTypeChanged() {
+    const spin = $('cal-type').value === 'spin';
+    $('cal-angle').hidden = spin;
+    $('cal-spin').hidden = !spin;
+  }
+  $('cal-type').addEventListener('change', calTypeChanged);
+  $('cal-range').addEventListener('change', () => {
+    // a new travel: by default the limits open up to all of it
+    const range = Math.max(30, Math.min(360, Math.round(Number($('cal-range').value) || 180)));
+    $('cal-lo').value = 0; $('cal-hi').value = range; $('cal-home').value = Math.round(range / 2);
+  });
   $('cal-cancel').onclick = () => dialog.close();
   $('cal-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -221,11 +274,16 @@ export function initDebug(robot) {
       return Number.isFinite(v) ? Math.max(lo, Math.min(hi, Math.round(v))) : fallback;
     };
     const c = robot.config.cal[calId];
-    const min = num('cal-min', 400, 2600, c.min), max = num('cal-max', 400, 2600, c.max);
-    const lo = num('cal-lo', 0, 180, c.lo), hi = num('cal-hi', 0, 180, c.hi);
-    if (max <= min || hi <= lo) return;          // the form stays open: the values make no sense
-    Object.assign(c, { min, max, lo, hi, trim: num('cal-trim', -1100, 1100, c.trim), invert: $('cal-invert').checked });
-    c.home = Math.max(lo, Math.min(hi, num('cal-home', 0, 180, c.home)));
+    if ($('cal-type').value === 'spin') {
+      Object.assign(c, { type: 'spin', stop: num('cal-stop', 1000, 2000, c.stop), span: num('cal-span', 50, 1000, c.span), invert: $('cal-invert').checked });
+    } else {
+      const range = num('cal-range', 30, 360, c.range);
+      const min = num('cal-min', 400, 2600, c.min), max = num('cal-max', 400, 2600, c.max);
+      const lo = num('cal-lo', 0, range, c.lo), hi = num('cal-hi', 0, range, c.hi);
+      if (max <= min || hi <= lo) return;          // the form stays open: the values make no sense
+      Object.assign(c, { type: 'angle', range, min, max, lo, hi, trim: num('cal-trim', -1100, 1100, c.trim), invert: $('cal-invert').checked });
+      c.home = Math.max(lo, Math.min(hi, num('cal-home', 0, range, c.home)));
+    }
     dialog.close();
     robot.applyCalibration(calId);
     renderServos();

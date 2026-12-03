@@ -169,6 +169,12 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent);
 .servo-row select { min-height: 36px; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-weight: 700; padding: 0 6px; }
 .servo-row .released { color: var(--muted); }
 .servo-actions { display: flex; gap: 6px; }
+.jog { display: flex; gap: 8px; align-items: center; }
+.jog[hidden] { display: none; }
+.jog .btn { flex: 1 1 0; touch-action: none; user-select: none; }
+.jog .btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.jog select { width: auto; min-width: 84px; font-weight: 500; }
+.dialog select { min-height: 40px; width: 100%; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; padding: 0 8px; }
 
 /* ---------- small pieces ---------- */
 .slider-row { display: grid; grid-template-columns: 72px minmax(0, 1fr) 64px; gap: 12px; align-items: center; margin-top: 12px; }

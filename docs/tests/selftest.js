@@ -7,7 +7,7 @@ import { rgbaToBase64 } from '../js/picture.js';
 import { parseData, downloadData, pcmSamples, soundLevel, wavFile, rgb565ToRgba } from '../js/download.js';
 import { checkManifest, fetchImages, looksLikeEspImage, md5Hex } from '../js/flash.js';
 import { Link, cleanText } from '../js/link.js';
-import { Robot, parseStatus, parseSys, parseBattery, parseImu, parseMicLevel, parseCamShot, parseI2cScan, parseServoState } from '../js/robot.js';
+import { Robot, parseStatus, parseSys, parseBattery, parseImu, parseMicLevel, parseCamShot, parseI2cScan, parseServoState, parseServoConfig } from '../js/robot.js';
 
 let passed = 0;
 async function test(name, fn) {
@@ -220,6 +220,58 @@ await test('servo: the held position becomes the middle', async () => {
   assert.equal(robot.state.servoDeg[0], 100);
   assert.match((await robot.cmd('servo')).lines[0], /1944 us/);      // 1833 + 10 degrees
   await robot.disconnect();
+});
+
+await test('servo types: a continuous servo is never sent an angle, only timed turns', async () => {
+  assert.deepEqual(parseServoConfig([
+    '  servo 0: 1633 us   cal 500..2500 us trim 0, limit 0..180 deg',                         // firmware before types
+    '  servo 1: released   angle 270 deg, cal 600..2400 us trim -20, limit 10..250 deg, inverted',
+    '  servo 5: released   spin, stop 1480 us, 350 us at full speed',
+  ]).filter(Boolean), [
+    { type: 'angle', range: 180, min: 500, max: 2500, trim: 0, lo: 0, hi: 180, invert: false },
+    { type: 'angle', range: 270, min: 600, max: 2400, trim: -20, lo: 10, hi: 250, invert: true },
+    { type: 'spin', stop: 1480, span: 350, invert: false },
+  ]);
+
+  const robot = new Robot();
+  await robot.connectSim();
+  Object.assign(robot.config.cal[5], { type: 'spin', stop: 1480, span: 400 });
+  await robot.applyCalibration(5);
+  await robot.setServo(5, 120);                                      // poses and "home" must not move it
+  await robot.homeAll();
+  assert.match((await robot.cmd('servo')).lines[5], /servo 5: released   spin, stop 1480 us/);
+  assert.equal((await robot.cmd('servo 5 90')).ok, false);           // the robot refuses as well
+  await robot.spinServo(5, 50, 60);
+  assert.match((await robot.cmd('servo')).lines[5], /1680 us/);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.match((await robot.cmd('servo')).lines[5], /released/);     // it stopped by itself
+  await robot.spinServo(5, -100, 2000);
+  await robot.stopSpin(5);
+  assert.match((await robot.cmd('servo')).lines[5], /released/);
+  await assert.rejects(robot.centerServo(5), /连续旋转/);
+
+  // a 270 degree servo: the same pulse widths cover more travel
+  Object.assign(robot.config.cal[1], { type: 'angle', range: 270, lo: 0, hi: 270 });
+  await robot.applyCalibration(1);
+  assert.equal(robot.degToPulse(1, 135), 1500);
+  await robot.setServo(1, 270);
+  await robot.syncServos();
+  assert.equal(robot.state.servoDeg[1], 270);
+  assert.equal(robot.state.servoDeg[5], null);
+  await robot.disconnect();
+
+  // a browser that knows nothing yet takes the types from the robot
+  const fresh = new Robot();
+  const sim = (await import('../js/sim.js')).SimTransport;
+  const t = new sim();
+  t.s.cal[5].type = 'spin';
+  t.s.cal[2].range = 270; t.s.cal[2].hi = 270;
+  await fresh.link.attach(t);
+  await fresh._afterConnect();
+  assert.equal(fresh.config.cal[5].type, 'spin');
+  assert.equal(fresh.config.cal[2].range, 270);
+  assert.equal(fresh.config.cal[0].type, 'angle');
+  await fresh.disconnect();
 });
 
 await test('data from the robot: block format, sound and picture helpers', async () => {

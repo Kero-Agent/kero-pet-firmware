@@ -11,13 +11,17 @@ static void print_usage(void)
     printf("usage:\n"
            "  servo                         show state\n"
            "  servo <id|all> <deg>          move to an angle (id 0..5)\n"
+           "  servo spin <id> <-100..100> [ms]   continuous servo: turn, stops by itself (default 300 ms); 0 stops\n"
+           "  servo type <id> angle [travel_deg]          a servo that goes to an angle (180, 270 ...)\n"
+           "  servo type <id> spin [stop_us] [full_us]    a servo that turns without end\n"
            "  servo us <id> <us>            raw pulse width, for calibration\n"
            "  servo off [id]                release one servo or all\n"
            "  servo sweep <id> [from to]    sweep slowly there and back once\n"
            "  servo center <id>             the position it holds now becomes the middle (90 deg)\n"
            "  servo cal <id> <min_us> <max_us> [trim_us]\n"
            "  servo limit <id> <min_deg> <max_deg>\n"
-           "  servo invert <id> <0|1>\n");
+           "  servo invert <id> <0|1>\n"
+           "settings are kept in flash\n");
 }
 
 static void print_state(void)
@@ -32,13 +36,21 @@ static void print_state(void)
         } else {
             printf("released");
         }
-        printf("   cal %d..%d us trim %d, limit %.0f..%.0f deg%s\n",
-               c.min_us, c.max_us, c.trim_us, c.limit_min_deg, c.limit_max_deg, c.invert ? ", inverted" : "");
+        if (c.type == SERVO_TYPE_SPIN) {
+            printf("   spin, stop %d us, %d us at full speed%s\n", c.stop_us, c.spin_us, c.invert ? ", inverted" : "");
+        } else {
+            printf("   angle %.0f deg, cal %d..%d us trim %d, limit %.0f..%.0f deg%s\n", c.range_deg,
+                   c.min_us, c.max_us, c.trim_us, c.limit_min_deg, c.limit_max_deg, c.invert ? ", inverted" : "");
+        }
     }
 }
 
 static int report(esp_err_t err)
 {
+    if (err == ESP_ERR_NOT_SUPPORTED) {
+        printf("failed: this servo is the other type (\"servo\" shows the types, \"servo type\" changes one)\n");
+        return 1;
+    }
     if (err != ESP_OK) {
         printf("failed: %s\n", esp_err_to_name(err));
         return 1;
@@ -64,6 +76,37 @@ static int cmd_servo(int argc, char **argv)
     if (strcmp(sub, "us") == 0 && argc == 4) {
         return report(servo_set_pulse_us((uint8_t)atoi(argv[2]), (uint16_t)atoi(argv[3])));
     }
+    if (strcmp(sub, "spin") == 0 && (argc == 4 || argc == 5)) {
+        return report(servo_spin((uint8_t)atoi(argv[2]), atoi(argv[3]), argc == 5 ? strtoul(argv[4], NULL, 0) : 0));
+    }
+    if (strcmp(sub, "type") == 0 && argc >= 4) {
+        const uint8_t id = (uint8_t)atoi(argv[2]);
+        servo_config_t c;
+        if (servo_get_config(id, &c) != ESP_OK) {
+            return report(ESP_ERR_INVALID_ARG);
+        }
+        if (strcmp(argv[3], "spin") == 0) {
+            c.type = SERVO_TYPE_SPIN;
+            if (argc >= 5) {
+                c.stop_us = (uint16_t)atoi(argv[4]);
+            }
+            if (argc >= 6) {
+                c.spin_us = (uint16_t)atoi(argv[5]);
+            }
+        } else if (strcmp(argv[3], "angle") == 0) {
+            c.type = SERVO_TYPE_ANGLE;
+            if (argc >= 5) {
+                /* a new travel: the end stops go back to the full travel */
+                c.range_deg = strtof(argv[4], NULL);
+                c.limit_min_deg = 0;
+                c.limit_max_deg = c.range_deg;
+            }
+        } else {
+            print_usage();
+            return 1;
+        }
+        return report(servo_set_config(id, &c));
+    }
     if (strcmp(sub, "sweep") == 0 && argc >= 3) {
         const uint8_t id = (uint8_t)atoi(argv[2]);
         const float from = argc >= 5 ? strtof(argv[3], NULL) : 30.0f;
@@ -83,7 +126,7 @@ static int cmd_servo(int argc, char **argv)
     if (strcmp(sub, "center") == 0 && argc == 3) {
         const uint8_t id = (uint8_t)atoi(argv[2]);
         const esp_err_t err = servo_center_here(id);
-        if (err == ESP_ERR_INVALID_STATE) {
+        if (err == ESP_ERR_INVALID_STATE && servo_is_ready()) {
             printf("servo %d is released: move it to the wanted position first\n", id);
             return 1;
         }
@@ -92,7 +135,7 @@ static int cmd_servo(int argc, char **argv)
         }
         servo_config_t c;
         servo_get_config(id, &c);
-        printf("servo %d: %d us is now the middle, trim %d us (kept until the next reset)\n", id, servo_get_pulse_us(id), c.trim_us);
+        printf("servo %d: %d us is now the middle, trim %d us\n", id, servo_get_pulse_us(id), c.trim_us);
         return 0;
     }
     if (strcmp(sub, "cal") == 0 && argc >= 5) {
@@ -133,6 +176,9 @@ static int cmd_servo(int argc, char **argv)
             esp_err_t err = ESP_OK;
             for (uint8_t i = 0; i < SERVO_COUNT && err == ESP_OK; i++) {
                 err = servo_set_angle(i, deg);
+                if (err == ESP_ERR_NOT_SUPPORTED) {
+                    err = ESP_OK;       /* spin servos have no angle: left alone */
+                }
             }
             return report(err);
         }
@@ -148,7 +194,7 @@ void servo_register_commands(void)
 {
     const esp_console_cmd_t cmd = {
         .command = "servo",
-        .help = "servos: <id|all> <deg> | us <id> <us> | off [id] | sweep <id> | center <id> | cal | limit | invert (no args: state)",
+        .help = "servos: <id|all> <deg> | spin <id> <speed> [ms] | type <id> angle|spin | us | off [id] | sweep | center | cal | limit | invert (no args: state)",
         .func = cmd_servo,
     };
     esp_console_cmd_register(&cmd);
