@@ -3,6 +3,7 @@
 import { JOINTS, JOINT_KEYS, SERVO_COUNT, parseI2cScan } from './robot.js';
 import { drawChart } from './chart.js';
 import { PICTURE_SIZE, rgbaToBase64 } from './picture.js';
+import { soundLevel, wavFile } from './download.js';
 import { fetchManifest, fetchImages, imagesFromFile, pickPort, flashFirmware } from './flash.js';
 
 const $ = (id) => document.getElementById(id);
@@ -27,8 +28,8 @@ export function initDebug(robot) {
     pill.className = 'pill' + (!cam ? ' idle' : cam.ok ? '' : ' bad');
     $('cam-msg').className = 'note' + (cam && !cam.ok ? ' bad' : '');
     $('cam-msg').textContent = cam && !cam.ok
-      ? '没读到传感器。检查排线方向，以及 2.8 V 和 1.8 V 两路电压。'
-      : '抓帧可以确认传感器在出图，并给出帧率。';
+      ? '没读到传感器。点"查找传感器"看总线上有没有东西应答；再检查排线方向，以及 2.8 V 和 1.8 V 两路电压。'
+      : '"拍一张"把画面传到这个网页上，320×240。';
   }
   $('retry-modules').onclick = () => robot.retryModules();
   $('reboot').onclick = () => robot.reboot();
@@ -141,6 +142,7 @@ export function initDebug(robot) {
       + '<div class="servo-actions">'
       + '<button type="button" class="btn small" data-a="release">释放</button>'
       + '<button type="button" class="btn small" data-a="sweep">扫动</button>'
+      + '<button type="button" class="btn small" data-a="center" title="现在的位置成为 90°">设为中位</button>'
       + '<button type="button" class="btn small" data-a="cal">校准</button></div>';
     table.appendChild(row);
     const r = {
@@ -160,6 +162,26 @@ export function initDebug(robot) {
     row.querySelector('[data-a="release"]').onclick = () => robot.releaseServo(id);
     row.querySelector('[data-a="sweep"]').onclick = () => robot.sweepServo(id);
     row.querySelector('[data-a="cal"]').onclick = () => openCalibration(id);
+    row.querySelector('[data-a="center"]').onclick = () => centerServo(id);
+  }
+
+  function servoSay(text, bad) {
+    $('servo-msg').hidden = !text;
+    $('servo-msg').textContent = text;
+    $('servo-msg').className = 'note' + (bad ? ' bad' : '');
+  }
+  async function centerServo(id) {
+    const name = 'CH' + id + '（' + JOINTS[robot.config.assign[id]].name + '）';
+    if (!robot.connected) { servoSay('先连接机器人。', true); return; }
+    if (!window.confirm('把 ' + name + ' 现在的位置设为中间位置？\n\n之后这个位置就是 90°，"全部回中"也回到这里。舵机不会动。')) return;
+    try {
+      const before = robot.config.cal[id].trim;
+      const us = await robot.centerServo(id);
+      servoSay(name + '：' + us + ' µs 现在是 90°（微调从 ' + before + ' 改成 ' + robot.config.cal[id].trim + ' µs）。'
+        + '已记在这台电脑的浏览器里，下次连接会自动写回机器人。想改回去：点"校准"，把微调填回 ' + before + '。');
+    } catch (e) {
+      servoSay(e.message, true);
+    }
   }
 
   function renderServos() {
@@ -202,7 +224,7 @@ export function initDebug(robot) {
     const min = num('cal-min', 400, 2600, c.min), max = num('cal-max', 400, 2600, c.max);
     const lo = num('cal-lo', 0, 180, c.lo), hi = num('cal-hi', 0, 180, c.hi);
     if (max <= min || hi <= lo) return;          // the form stays open: the values make no sense
-    Object.assign(c, { min, max, lo, hi, trim: num('cal-trim', -300, 300, c.trim), invert: $('cal-invert').checked });
+    Object.assign(c, { min, max, lo, hi, trim: num('cal-trim', -1100, 1100, c.trim), invert: $('cal-invert').checked });
     c.home = Math.max(lo, Math.min(hi, num('cal-home', 0, 180, c.home)));
     dialog.close();
     robot.applyCalibration(calId);
@@ -273,6 +295,63 @@ export function initDebug(robot) {
     robot.setVolume(ev.target.value);
   });
   $('mic-echo').onclick = () => robot.micEcho(2000);
+  $('spk-star').onclick = () => robot.song('star');
+  $('spk-jingle').onclick = () => robot.song('jingle');
+  $('spk-stop').onclick = () => robot.stopSong();
+
+  // record on the robot, listen on the PC: tests the microphone without the speaker
+  function micSay(text, bad) {
+    $('mic-msg').hidden = !text;
+    $('mic-msg').textContent = text;
+    $('mic-msg').className = 'note' + (bad ? ' bad' : '');
+  }
+  function drawWave(samples, dc) {
+    const cv = $('mic-wave'), ctx = cv.getContext('2d');
+    const css = getComputedStyle(document.documentElement);
+    cv.hidden = false;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    let peak = 1;
+    for (const v of samples) peak = Math.max(peak, Math.abs(v - dc));
+    const mid = cv.height / 2, k = (mid - 4) / peak, per = samples.length / cv.width;
+    ctx.fillStyle = css.getPropertyValue('--accent').trim() || '#2E8B57';
+    for (let x = 0; x < cv.width; x++) {
+      let lo = Infinity, hi = -Infinity;
+      for (let i = Math.floor(x * per); i < Math.min(samples.length, Math.ceil((x + 1) * per)); i++) {
+        lo = Math.min(lo, samples[i] - dc);
+        hi = Math.max(hi, samples[i] - dc);
+      }
+      if (hi >= lo) ctx.fillRect(x, mid - hi * k, 1, Math.max(1, (hi - lo) * k));
+    }
+  }
+  let micUrl = null;
+  $('mic-rec').onclick = async () => {
+    const btn = $('mic-rec');
+    btn.disabled = true;
+    micSay('正在录音，对着麦克风说话或者拍手…');
+    try {
+      const rec = await robot.recordMic(3000);
+      const lv = soundLevel(rec.samples);
+      const db = (v) => (20 * Math.log10(Math.max(v, 1e-5))).toFixed(0) + ' dBFS';
+      // quiet recordings are turned up for listening, to about 70 % of full scale
+      const gain = Math.max(1, Math.min(40, 0.7 / Math.max(lv.peak, 1e-4)));
+      drawWave(rec.samples, lv.dc);
+      if (micUrl) URL.revokeObjectURL(micUrl);
+      micUrl = URL.createObjectURL(new Blob([wavFile(rec.samples, rec.rate, gain)], { type: 'audio/wav' }));
+      const audio = $('mic-audio');
+      audio.hidden = false;
+      audio.src = micUrl;
+      audio.play().catch(() => {});       // the browser may want a click on the player instead
+      const flat = lv.peak < 0.0005;
+      micSay((flat
+        ? '录到的几乎是一条直线：麦克风没有信号。检查麦克风的焊接和 GPIO44 这条线。'
+        : '录到了声音：峰值 ' + db(lv.peak) + '，平均 ' + db(lv.rms) + '。电脑上播放时放大了 ' + gain.toFixed(0) + ' 倍。波形应该跟着你的声音起伏。')
+        + (robot.mode === 'sim' ? ' 现在是模拟模式，这段声音是假的。' : ''), flat);
+    } catch (e) {
+      micSay('录音失败：' + e.message, true);
+    } finally {
+      btn.disabled = false;
+    }
+  };
   function renderMic() {
     const m = state.mic;
     if (!m) return;
@@ -404,7 +483,51 @@ export function initDebug(robot) {
     const c = await robot.camShot(10);
     if (!c) return;
     $('cam-view').style.background = 'rgb(' + c.rgb.join(',') + ')';
-    $('cam-view-text').textContent = c.width + '×' + c.height + (c.fps ? '，' + c.fps.toFixed(1) + ' 帧/秒' : '') + '。背景是这一帧的平均颜色，遮住镜头应该变暗。';
+    camSay(c.width + '×' + c.height + (c.fps ? '，' + c.fps.toFixed(1) + ' 帧/秒' : '') + '，平均颜色 R ' + c.rgb[0] + ' G ' + c.rgb[1] + ' B ' + c.rgb[2] + '。遮住镜头，数值应该变小。');
+  };
+  function camSay(text, bad) {
+    $('cam-msg').textContent = text;
+    $('cam-msg').className = 'note' + (bad ? ' bad' : '');
+  }
+  const camCv = $('cam-cv'), camCtx = camCv.getContext('2d');
+  let camBusy = false;
+  /** Fetch one picture and draw it. Returns false when it failed. */
+  async function camSnap(divide) {
+    if (camBusy) return true;
+    camBusy = true;
+    const t0 = Date.now();
+    try {
+      const pic = await robot.camSnap(divide);
+      camCv.width = pic.width; camCv.height = pic.height;
+      camCtx.putImageData(new ImageData(pic.rgba, pic.width, pic.height), 0, 0);
+      camCv.hidden = false;
+      $('cam-view').classList.add('live');
+      for (const el of $('cam-view').querySelectorAll('svg, span')) el.hidden = true;
+      camSay(pic.width + '×' + pic.height + '，传输用了 ' + ((Date.now() - t0) / 1000).toFixed(1) + ' 秒。'
+        + (robot.mode === 'sim' ? '现在是模拟模式，这张图是假的。' : '画面方向不对的话用下面的镜像和翻转。'));
+      return true;
+    } catch (e) {
+      camSay('拍照失败：' + e.message, true);
+      return false;
+    } finally {
+      camBusy = false;
+    }
+  }
+  $('cam-snap').onclick = () => camSnap(1);
+  $('cam-live').addEventListener('change', async (ev) => {
+    while (ev.target.checked && robot.connected) {
+      if (!await camSnap(2)) break;
+      await new Promise((r) => setTimeout(r, 60));      // lets the other readings through
+    }
+    ev.target.checked = false;
+  });
+  $('cam-probe').onclick = async () => {
+    camSay('正在查找传感器…');
+    const lines = await robot.camProbe();
+    if (/nothing to probe/.test(lines.join(' '))) { camSay('摄像头已经启动成功，不需要查找。直接点"拍一张"。'); return; }
+    const text = lines.join('\n');
+    const found = /GC2145/.test(text);
+    camSay(text ? text + (found ? '' : '\n\n没有找到 GC2145。常见原因：排线没插到底或者插反、摄像头的 2.8 V / 1.8 V 没有电。') : '没有回应。这个功能需要最新固件。', !found);
   };
   $('cam-preview').onclick = () => robot.cmd('preview 10', { timeout: 16000 });
   const flip = () => robot.cmd('cam flip ' + ($('cam-h').checked ? 1 : 0) + ' ' + ($('cam-v').checked ? 1 : 0));

@@ -120,3 +120,16 @@ esp_err_t servo_set_config(uint8_t id, const servo_config_t *cfg)
     s_cfg[id] = *cfg;
     return ESP_OK;
 }
+
+esp_err_t servo_center_here(uint8_t id)
+{
+    if (id >= SERVO_COUNT) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (s_pulse[id] == 0) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    servo_config_t *c = &s_cfg[id];
+    c->trim_us = (int16_t)((int)s_pulse[id] - ((int)c->min_us + (int)c->max_us) / 2);
+    return ESP_OK;
+}

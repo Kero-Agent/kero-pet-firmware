@@ -68,13 +68,13 @@ pio run -t menuconfig   配置菜单 → Kero robot
 | `i2c scan` | 扫描主 I2C 总线；`i2c r/w` 读写寄存器 |
 | `bat [次数] [间隔ms]` | 电池电压 |
 | `pca` | PCA9685 各通道状态；`pca us <通道> <微秒>` 等直接操作 |
-| `servo <编号\|all> <角度>` | 舵机转到角度；`servo us` 直接给脉宽；`servo off` 释放；`servo sweep <编号>` 来回扫一次 |
+| `servo <编号\|all> <角度>` | 舵机转到角度；`servo us` 直接给脉宽；`servo off` 释放；`servo sweep <编号>` 来回扫一次；`servo center <编号>` 把现在的位置设为中位（90°） |
 | `motor <a\|b\|both> <-100..100> [ms]` | 电机速度，可带运行时间；`motor stop` / `motor brake` |
 | `imu [次数] [间隔ms]` | 加速度、角速度、温度；`imu cal` 陀螺零偏 |
-| `spk tone <Hz> [ms]` | 喇叭发声；`spk scale` 音阶；`spk vol <0..100>` |
-| `mic level` | 麦克风电平；`mic echo [ms]` 录一段再放出来 |
+| `spk tone <Hz> [ms]` | 喇叭发声；`spk scale` 音阶；`spk song star` 小星星、`spk song jingle` 铃儿响叮当，`spk stop` 停止；`spk vol <0..100>` |
+| `mic level` | 麦克风电平；`mic echo [ms]` 录一段再放出来；`mic rec [ms]` 录一段传给网页控制台播放 |
 | `lcd bl <0..100>` | 背光；`lcd test` 彩条；`lcd fill <颜色>`；`lcd invert <0\|1>`；`lcd seq [编号]` 切换初始化序列 |
-| `cam` | 传感器 ID；`cam shot [帧数]` 抓帧并统计帧率 |
+| `cam` | 传感器 ID；`cam shot [帧数]` 抓帧并统计帧率；`cam snap [1\|2\|4]` 拍一张传给网页控制台；`cam probe` 初始化失败时查找传感器 |
 | `preview [秒]` | 摄像头画面显示到屏幕 |
 | `face` | 恢复默认的眨眼表情；`face off` 停止并清屏 |
 | `img show` | 再显示上一张上传的图片（上传在网页调试台的"屏幕"面板里） |

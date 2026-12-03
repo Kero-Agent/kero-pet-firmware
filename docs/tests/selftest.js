@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { rgbaToBase64 } from '../js/picture.js';
+import { parseData, downloadData, pcmSamples, soundLevel, wavFile, rgb565ToRgba } from '../js/download.js';
 import { checkManifest, fetchImages, looksLikeEspImage, md5Hex } from '../js/flash.js';
 import { Link, cleanText } from '../js/link.js';
 import { Robot, parseStatus, parseSys, parseBattery, parseImu, parseMicLevel, parseCamShot, parseI2cScan, parseServoState } from '../js/robot.js';
@@ -201,6 +202,63 @@ await test('picture upload reports old firmware and a silent board', async () =>
   const { uploadPicture } = await import('../js/picture.js');
   await assert.rejects(link.exclusive((io) => uploadPicture(io, 'AAAA')), /烧录最新固件/);
   assert.deepEqual((await link.send('x')).lines.slice(-1), ['Unrecognized command']);     // the link still works
+  await link.detach();
+});
+
+await test('servo: the held position becomes the middle', async () => {
+  const robot = new Robot();
+  await robot.connectSim();
+  await assert.rejects(robot.centerServo(0), /释放/);                 // nothing to take the position from
+  await robot.setServo(0, 120);
+  const us = await robot.centerServo(0);
+  assert.equal(us, 1833);
+  assert.equal(robot.config.cal[0].trim, 333);
+  assert.equal(robot.config.cal[0].home, 90);
+  assert.equal(robot.state.servoDeg[0], 90);                         // same pulse, new angle
+  await robot.setServo(0, 100);
+  await robot.syncServos();
+  assert.equal(robot.state.servoDeg[0], 100);
+  assert.match((await robot.cmd('servo')).lines[0], /1944 us/);      // 1833 + 10 degrees
+  await robot.disconnect();
+});
+
+await test('data from the robot: block format, sound and picture helpers', async () => {
+  const block = 'cam snap\r\nDATA 5 2 1 rgb565be\r\n+AAH4AA=\r\nEND\r\nkero> ';
+  assert.deepEqual(parseData(block), { info: ['2', '1', 'rgb565be'], bytes: new Uint8Array([0xF8, 0x00, 0x07, 0xE0, 0x00]) });
+  assert.throws(() => parseData('DATA 9 x\n+AAH4AA=\nEND\n'), /不完整/);
+  assert.equal(parseData('ERR no frame\nkero> '), null);
+  assert.deepEqual([...rgb565ToRgba(new Uint8Array([0xF8, 0x00, 0x07, 0xE0, 0xFF, 0xFF]), 3, 1)], [255, 0, 0, 255, 0, 255, 0, 255, 255, 255, 255, 255]);
+  const pcm = pcmSamples(new Uint8Array([0x00, 0x40, 0x00, 0xC0, 0x00, 0x40, 0x00, 0xC0]));
+  assert.deepEqual([...pcm], [16384, -16384, 16384, -16384]);
+  assert.deepEqual(soundLevel(pcm), { dc: 0, peak: 0.5, rms: 0.5 });
+  const wav = wavFile(pcm, 16000, 4);                                // four times louder: clipped at full scale
+  assert.equal(wav.length, 52);
+  assert.equal(String.fromCharCode(...wav.slice(0, 4)), 'RIFF');
+  assert.deepEqual([...pcmSamples(wav.slice(44))], [32767, -32768, 32767, -32768]);
+});
+
+await test('microphone recording and camera picture against the simulator', async () => {
+  const robot = new Robot();
+  await robot.connectSim();
+  const rec = await robot.recordMic(500);
+  assert.equal(rec.rate, 16000);
+  assert.equal(rec.samples.length, 8000);
+  assert.ok(soundLevel(rec.samples).peak > 0.02);
+  const pic = await robot.camSnap(2);
+  assert.deepEqual([pic.width, pic.height, pic.rgba.length], [160, 120, 160 * 120 * 4]);
+  assert.equal((await robot.camSnap(1)).width, 320);
+  assert.deepEqual((await robot.song('star')).lines, ['playing star ("spk stop" ends it)']);
+  assert.equal((await robot.song('nothing')).ok, false);
+  assert.deepEqual((await robot.cmd('face')).lines, ['ok']);         // the link still works
+  await robot.disconnect();
+});
+
+await test('data download reports old firmware and errors', async () => {
+  const answers = { 'cam snap 1\n': ['ERR no frame: ESP_ERR_TIMEOUT\n', 'kero> '], 'mic rec 100\n': ['usage: mic level [count] [window_ms] | mic echo [ms] | mic gain <0..8>\n', 'kero> '] };
+  const link = new Link();
+  await link.attach(new ScriptedTransport((text) => answers[text] || ['kero> ']));
+  await assert.rejects(link.exclusive((io) => downloadData(io, 'cam snap 1', 500)), /no frame: ESP_ERR_TIMEOUT/);
+  await assert.rejects(link.exclusive((io) => downloadData(io, 'mic rec 100', 500)), /烧录最新固件/);
   await link.detach();
 });
 

@@ -160,9 +160,9 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent);
 .fw .meter { margin-top: 12px; }
 
 /* ---------- servo table ---------- */
-.servo-table { min-width: 880px; display: flex; flex-direction: column; }
+.servo-table { min-width: 950px; display: flex; flex-direction: column; }
 .servo-row {
-  display: grid; grid-template-columns: 170px 52px minmax(0, 1fr) 56px 80px 100px 176px;
+  display: grid; grid-template-columns: 170px 52px minmax(0, 1fr) 56px 80px 100px 248px;
   gap: 12px; align-items: center; min-height: 56px; padding: 0 10px; border-bottom: 1px solid var(--line-soft);
 }
 .servo-head { min-height: 36px; color: var(--muted); font-size: 12px; font-weight: 700; letter-spacing: 0.06em; border-bottom-color: var(--line); }
@@ -211,7 +211,11 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent);
   color: #B9C7BE; font-size: 13px; text-align: center; padding: 12px; transition: background 0.3s;
 }
 .cam-side { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.cam-side .note { margin-top: 0; }
+.cam-side .note { margin-top: 0; white-space: pre-wrap; }
+.cam-view canvas { display: block; width: 100%; height: 100%; object-fit: contain; border-radius: 4px; }
+.cam-view.live { padding: 0; overflow: hidden; }
+.wave { display: block; width: 100%; height: 90px; margin-top: 12px; background: var(--ground); border-radius: 8px; }
+#mic-audio { display: block; width: 100%; margin-top: 10px; }
 .i2c-list { display: flex; flex-direction: column; font-size: 13px; }
 .i2c-item { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line-soft); }
 .i2c-item span:first-child { font-family: var(--font-mono); font-weight: 500; }

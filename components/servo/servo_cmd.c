@@ -14,6 +14,7 @@ static void print_usage(void)
            "  servo us <id> <us>            raw pulse width, for calibration\n"
            "  servo off [id]                release one servo or all\n"
            "  servo sweep <id> [from to]    sweep slowly there and back once\n"
+           "  servo center <id>             the position it holds now becomes the middle (90 deg)\n"
            "  servo cal <id> <min_us> <max_us> [trim_us]\n"
            "  servo limit <id> <min_deg> <max_deg>\n"
            "  servo invert <id> <0|1>\n");
@@ -79,6 +80,21 @@ static int cmd_servo(int argc, char **argv)
         }
         return report(err);
     }
+    if (strcmp(sub, "center") == 0 && argc == 3) {
+        const uint8_t id = (uint8_t)atoi(argv[2]);
+        const esp_err_t err = servo_center_here(id);
+        if (err == ESP_ERR_INVALID_STATE) {
+            printf("servo %d is released: move it to the wanted position first\n", id);
+            return 1;
+        }
+        if (err != ESP_OK) {
+            return report(err);
+        }
+        servo_config_t c;
+        servo_get_config(id, &c);
+        printf("servo %d: %d us is now the middle, trim %d us (kept until the next reset)\n", id, servo_get_pulse_us(id), c.trim_us);
+        return 0;
+    }
     if (strcmp(sub, "cal") == 0 && argc >= 5) {
         const uint8_t id = (uint8_t)atoi(argv[2]);
         servo_config_t c;
@@ -132,7 +148,7 @@ void servo_register_commands(void)
 {
     const esp_console_cmd_t cmd = {
         .command = "servo",
-        .help = "servos: <id|all> <deg> | us <id> <us> | off [id] | sweep <id> | cal | limit | invert (no args: state)",
+        .help = "servos: <id|all> <deg> | us <id> <us> | off [id] | sweep <id> | center <id> | cal | limit | invert (no args: state)",
         .func = cmd_servo,
     };
     esp_console_cmd_register(&cmd);

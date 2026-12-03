@@ -49,6 +49,21 @@ typedef struct {
 /** Listen for duration_ms and report the level - quick check that the microphone works. */
 esp_err_t audio_measure_level(uint32_t duration_ms, audio_level_t *out);
 
+/**
+ * Built-in tunes ("star", "jingle") for testing the speaker. A tune plays in
+ * the background; starting one stops the one before.
+ * audio_song_start() returns ESP_ERR_NOT_FOUND for an unknown name.
+ */
+size_t audio_song_count(void);
+const char *audio_song_name(size_t index);
+const char *audio_song_title(size_t index);
+uint32_t audio_song_duration_ms(size_t index);
+esp_err_t audio_song_start(const char *name);
+/** Stop the tune and wait until the speaker is free. Does nothing when none plays. */
+void audio_song_stop(void);
+/** Name of the tune that is playing, NULL when none. */
+const char *audio_song_playing(void);
+
 /** Console commands: spk, mic. */
 void audio_register_commands(void);
 

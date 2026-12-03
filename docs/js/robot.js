@@ -3,6 +3,7 @@
 
 import { Link, SerialTransport } from './link.js';
 import { uploadPicture } from './picture.js';
+import { downloadData, pcmSamples, rgb565ToRgba } from './download.js';
 import { SimTransport } from './sim.js';
 
 export const SERVO_COUNT = 6;
@@ -349,6 +350,23 @@ export class Robot {
     this._emit('servo');
   }
 
+  /**
+   * The position the servo holds right now becomes its middle: 90 degrees, and
+   * the angle "home" returns to. Only the trim changes, so the limits keep
+   * their distance from the new middle. Returns the pulse width that is now 90 degrees.
+   */
+  async centerServo(id) {
+    const r = await this.cmd('servo');
+    const us = parseServoState(r.lines)[id];
+    if (!us) throw new Error('这个舵机现在是释放状态。先拖滑块把它转到想要的位置，再设为中位。');
+    const c = this.config.cal[id];
+    c.trim = Math.round(us - (c.min + c.max) / 2);
+    c.home = Math.max(c.lo, Math.min(c.hi, 90));
+    await this.applyCalibration(id);
+    await this.syncServos();
+    return us;
+  }
+
   /** Send one channel's calibration to the robot (it is not stored there across a reboot). */
   async applyCalibration(id, { save = true } = {}) {
     const c = this.config.cal[id];
@@ -393,6 +411,42 @@ export class Robot {
   scale() { return this.cmd('spk scale', { timeout: 8000 }); }
   setVolume(pct) { return this.cmd('spk vol ' + pct, { key: 'vol' }); }
   micEcho(ms) { return this.cmd('mic echo ' + ms, { timeout: ms * 2 + 4000 }); }
+  /** Play a built-in tune ('star' or 'jingle') in the background; stopSong() ends it. */
+  song(name) { return this.cmd('spk song ' + name); }
+  stopSong() { return this.cmd('spk stop', { timeout: 3000 }); }
+
+  /** A command that answers with a block of data (see download.js). Rejects with a readable message. */
+  async _download(cmd, ms) {
+    this.link.log('tx', 'kero> ' + cmd);
+    try {
+      const data = await this.link.exclusive((io) => downloadData(io, cmd, ms));
+      this.link.log('rx', '（收到 ' + Math.round(data.bytes.length / 1024) + ' KB 数据）');
+      return data;
+    } catch (e) {
+      this.link.log('err', e.message);
+      throw e;
+    }
+  }
+
+  /** Record from the microphone and bring the sound to the PC: { rate, samples: Int16Array }. */
+  async recordMic(ms) {
+    const data = await this._download('mic rec ' + ms, ms + 12000);
+    return { rate: Number(data.info[0]) || 16000, samples: pcmSamples(data.bytes) };
+  }
+
+  /** One camera picture: { width, height, rgba }. divide 2 or 4 sends every 2nd / 4th pixel, which is faster. */
+  async camSnap(divide = 1) {
+    const data = await this._download('cam snap ' + divide, 15000);
+    const width = Number(data.info[0]), height = Number(data.info[1]);
+    if (!(width > 0 && height > 0) || data.bytes.length !== width * height * 2) throw new Error('图片数据的大小不对');
+    return { width, height, rgba: rgb565ToRgba(data.bytes, width, height) };
+  }
+
+  /** Look for the camera sensor when it failed to start: the lines the firmware printed. */
+  async camProbe() {
+    const r = await this.cmd('cam probe', { timeout: 10000 });
+    return r.lines;
+  }
   setBacklight(pct) { return this.cmd('lcd bl ' + pct, { key: 'bl' }); }
   lcd(args) { return this.cmd('lcd ' + args); }
   /** Bring back the animated face, the screen's default picture. */

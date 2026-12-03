@@ -39,6 +39,14 @@ void kcam_release(kcam_frame_t *frame);
 /** Mirror / flip the image in the sensor. */
 esp_err_t kcam_set_flip(bool hmirror, bool vflip);
 
+/**
+ * Look for the sensor without the camera library, and print what was found:
+ * the idle level of the two SCCB lines, every address that answers and the
+ * ID registers behind it. For when kcam_init() fails. Only works while the
+ * camera is NOT initialised (the library owns the bus otherwise).
+ */
+esp_err_t kcam_probe(void);
+
 /** Raw sensor register access (debug). */
 esp_err_t kcam_read_reg(uint8_t reg, uint8_t *value);
 esp_err_t kcam_write_reg(uint8_t reg, uint8_t value);

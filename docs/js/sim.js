@@ -8,6 +8,17 @@ const noise = (amp) => (Math.random() - 0.5) * 2 * amp;
 const pad = (s, n) => String(s).padEnd(n);
 const fix = (v, w, d) => v.toFixed(d).padStart(w);
 
+/** The firmware's DATA block (shell_send_data): header, base64 lines of 76 characters, END. */
+function dataBlock(bytes, info) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 4096) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 4096));
+  const b64 = btoa(bin);
+  const lines = ['DATA ' + bytes.length + ' ' + info];
+  for (let i = 0; i < b64.length; i += 76) lines.push(b64.slice(i, i + 76));
+  lines.push('END');
+  return lines;
+}
+
 export class SimTransport {
   constructor() {
     this.onData = null;
@@ -175,6 +186,12 @@ export class SimTransport {
           for (const target of [to, from]) { setAngle(+a[2], target); await sleep(1100); }
           return ['ok'];
         }
+        if (a[1] === 'center' && idOk(a[2])) {
+          const id = +a[2], c = s.cal[id];
+          if (!s.pulse[id]) return fail('servo ' + id + ' is released: move it to the wanted position first');
+          c.trim = s.pulse[id] - (c.min + c.max) / 2;
+          return ['servo ' + id + ': ' + s.pulse[id] + ' us is now the middle, trim ' + c.trim + ' us (kept until the next reset)'];
+        }
         if (a[1] === 'cal' && idOk(a[2])) {
           Object.assign(s.cal[+a[2]], { min: +a[3], max: +a[4], trim: a[5] !== undefined ? +a[5] : s.cal[+a[2]].trim });
           return ['ok'];
@@ -214,12 +231,29 @@ export class SimTransport {
       case 'spk':
         if (a[1] === 'tone') { await sleep(Math.min(+a[3] || 500, 3000)); return ['ok']; }
         if (a[1] === 'scale') { await sleep(1600); return ['ok']; }
+        if (a[1] === 'song') {
+          if (a[2] === undefined) return ['  star    Twinkle, Twinkle, Little Star, 22 s', '  jingle  Jingle Bells, 19 s'];
+          if (a[2] !== 'star' && a[2] !== 'jingle') return fail("no song '" + a[2] + "'");
+          return ['playing ' + a[2] + ' ("spk stop" ends it)'];
+        }
+        if (a[1] === 'stop') return ['ok'];
         if (a[1] === 'vol') { s.volume = +a[2]; return ['volume ' + s.volume + ' %']; }
         return ['volume ' + s.volume + ' %, 16000 Hz'];
 
       case 'mic': {
         if (a[1] === 'echo') { await sleep(Math.min((+a[2] || 2000) * 2, 6000)); return ['recording...', 'playing back...', 'ok']; }
         if (a[1] === 'gain') return ['ok'];
+        if (a[1] === 'rec') {
+          // a made-up recording: three short beeps over a little noise
+          const ms = Math.max(100, Math.min(5000, +a[2] || 2000));
+          await sleep(Math.min(ms, 600));
+          const pcm = new Int16Array(16 * ms);
+          for (let i = 0; i < pcm.length; i++) {
+            const t = i / 16000, beep = (t % 0.6) < 0.25 ? Math.sin(2 * Math.PI * 660 * t) * 2400 * Math.exp(-(t % 0.6) * 8) : 0;
+            pcm[i] = Math.round(35 + beep + noise(60));
+          }
+          return dataBlock(new Uint8Array(pcm.buffer), '16000 s16le');
+        }
         const n = Math.min(+a[2] || 5, 10);
         const out = [];
         for (let i = 0; i < n; i++) {
@@ -247,6 +281,24 @@ export class SimTransport {
 
       case 'cam': {
         if (a.length === 1) return ['sensor PID 0x2145 (GC2145)'];
+        if (a[1] === 'probe') return ['the camera is initialised, sensor PID 0x2145: nothing to probe'];
+        if (a[1] === 'snap') {
+          // a made-up picture: a sunset with a ball that moves from shot to shot
+          const div = [1, 2, 4].includes(+a[2]) ? +a[2] : 1;
+          const w = 320 / div, h = 240 / div, px = new Uint8Array(w * h * 2);
+          const t = Date.now() / 700, bx = w * (0.5 + 0.3 * Math.cos(t)), by = h * (0.5 + 0.25 * Math.sin(t * 1.3)), br = h * 0.14;
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              let r = 250 - 150 * y / h, g = 120 + 60 * y / h, b = 90 + 130 * y / h;
+              if ((x - bx) * (x - bx) + (y - by) * (y - by) < br * br) { r = 60; g = 210; b = 170; }
+              const v = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+              px[(y * w + x) * 2] = v >> 8;
+              px[(y * w + x) * 2 + 1] = v & 0xFF;
+            }
+          }
+          await sleep(60);
+          return dataBlock(px, w + ' ' + h + ' rgb565be');
+        }
         if (a[1] === 'shot') {
           const n = Math.min(+a[2] || 1, 30);
           const out = [];

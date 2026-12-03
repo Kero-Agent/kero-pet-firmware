@@ -109,3 +109,27 @@ esp_err_t shell_start(void)
     ESP_RETURN_ON_FALSE(s_repl, ESP_ERR_INVALID_STATE, TAG, "shell_init() first");
     return esp_console_start_repl(s_repl);
 }
+
+void shell_send_data(const void *data, size_t len, const char *info)
+{
+    static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const uint8_t *in = data;
+    char line[77];
+    int n = 0;
+    printf("DATA %u %s\n", (unsigned)len, info);
+    for (size_t i = 0; i < len; i += 3) {
+        const size_t left = len - i;
+        const uint32_t v = (uint32_t)in[i] << 16 | (left > 1 ? (uint32_t)in[i + 1] << 8 : 0) | (left > 2 ? in[i + 2] : 0);
+        line[n++] = B64[v >> 18];
+        line[n++] = B64[(v >> 12) & 63];
+        line[n++] = left > 1 ? B64[(v >> 6) & 63] : '=';
+        line[n++] = left > 2 ? B64[v & 63] : '=';
+        if (n == 76 || i + 3 >= len) {
+            line[n++] = '\n';
+            fwrite(line, 1, (size_t)n, stdout);
+            n = 0;
+        }
+    }
+    printf("END\n");
+    fflush(stdout);
+}

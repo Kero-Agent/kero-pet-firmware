@@ -46,6 +46,12 @@ uint16_t servo_get_pulse_us(uint8_t id);
 esp_err_t servo_get_config(uint8_t id, servo_config_t *out);
 esp_err_t servo_set_config(uint8_t id, const servo_config_t *cfg);
 
+/**
+ * Make the position the servo holds right now its middle (range_deg / 2) by
+ * changing the trim. ESP_ERR_INVALID_STATE when the servo is released.
+ */
+esp_err_t servo_center_here(uint8_t id);
+
 /** Console command: servo. */
 void servo_register_commands(void);
 
